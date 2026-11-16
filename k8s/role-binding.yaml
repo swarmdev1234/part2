@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: swarmdev-aol-rolebinding
+  namespace: swarmdev-agents
+  labels:
+    app.kubernetes.io/name: swarmdev-aol
+    app.kubernetes.io/part-of: swarmdev
+subjects:
+  - kind: ServiceAccount
+    name: swarmdev-aol-sa
+    namespace: swarmdev-agents
+roleRef:
+  kind: Role
+  name: swarmdev-aol-role
+  apiGroup: rbac.authorization.k8s.io

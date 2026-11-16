@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  # ----------------------------------------------------------------------------
+  # Redis - Command Queue Backbone
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: swarmdev-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - swarmdev-net
+
+  # ----------------------------------------------------------------------------
+  # SwarmDev Agent Orchestration Layer (AOL)
+  # ----------------------------------------------------------------------------
+  aol:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: swarmdev-aol
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - HOST=0.0.0.0
+      - LOG_LEVEL=info
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KUBERNETES_CONFIG_MODE=mock
+      - AGENT_EXECUTION_MODE=mock
+      - MONITORING_SERVICE_URL=http://monitoring-mock:3003
+      - CORE_BACKEND_URL=http://core-mock:3001
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - swarmdev-net
+
+  # ----------------------------------------------------------------------------
+  # Mock Monitoring Service (Receives and logs agent events)
+  # ----------------------------------------------------------------------------
+  monitoring-mock:
+    image: node:22-alpine
+    container_name: swarmdev-monitoring-mock
+    ports:
+      - "3003:3003"
+    working_dir: /app
+    command: >
+      node -e "
+        const http = require('http');
+        const server = http.createServer((req, res) => {
+          let body = '';
+          req.on('data', chunk => body += chunk);
+          req.on('end', () => {
+            console.log('[MONITORING INGESTION]', req.method, req.url, body);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ status: 'ACCEPTED', receivedAt: new Date().toISOString() }));
+          });
+        });
+        server.listen(3003, () => console.log('Mock Monitoring Ingestion listening on 3003'));
+      "
+    networks:
+      - swarmdev-net
+
+volumes:
+  redis-data:
+
+networks:
+  swarmdev-net:
+    driver: bridge

@@ -1,0 +1,54 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-agent-pods
+  namespace: swarmdev-agents
+  labels:
+    app.kubernetes.io/name: swarmdev-agent
+    app.kubernetes.io/part-of: swarmdev
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: swarmdev-agent
+  policyTypes:
+    - Ingress
+    - Egress
+  # Ingress: Agents expose no ports and accept no inbound traffic
+  ingress: []
+  # Egress: Allowed outbound traffic
+  egress:
+    # 1. DNS Resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # 2. Monitoring Ingestion Service (Port 3003)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: swarmdev-monitoring
+      ports:
+        - protocol: TCP
+          port: 3003
+
+    # 3. External HTTPS (GitHub, npm, PyPI, Model APIs)
+    # Block internal Kubernetes API and internal databases (MongoDB: 27017, Redis: 6379)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8     # Internal RFC1918 Private CIDR
+              - 172.16.0.0/12  # Internal RFC1918 Private CIDR
+              - 192.168.0.0/16 # Internal RFC1918 Private CIDR
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
