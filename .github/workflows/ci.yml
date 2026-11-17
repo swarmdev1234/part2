@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [22.x]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install agent dependencies
+        run: |
+          cd agent
+          npm ci
+
+      - name: Typecheck & Build AOL Service
+        run: npm run build
+
+      - name: Typecheck & Build Agent Worker
+        run: |
+          cd agent
+          npm run build
+
+      - name: Run AOL Tests
+        run: npm test
+        env:
+          NODE_ENV: test
+          KUBERNETES_CONFIG_MODE: mock
+          AGENT_EXECUTION_MODE: mock
+
+      - name: Run Agent Worker Tests
+        run: npm run test:agent
+        env:
+          NODE_ENV: test
+          AGENT_EXECUTION_MODE: mock

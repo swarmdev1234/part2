@@ -9,7 +9,6 @@ import { executionRoutes } from './modules/orchestration/execution.routes.js';
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: true,
-    disableRequestLogging: false,
     trustProxy: true,
   });
 
