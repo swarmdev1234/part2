@@ -1,6 +1,7 @@
 {
   "name": "@swarmdev/aol",
   "version": "1.0.0",
+  "type": "module",
   "description": "SwarmDev Agent Orchestration Layer (AOL) - Execution Management and Coding Agents",
   "main": "dist/server.js",
   "scripts": {
@@ -11,7 +12,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:agent": "cd agent && npm test",
-    "test:all": "vitest run && cd agent && npm test"
+    "test:all": "vitest run && cd agent && npm test",
+    "demo": "node --import tsx scripts/demo-e2e.ts"
   },
   "keywords": [
     "swarmdev",

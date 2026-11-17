@@ -1,6 +1,7 @@
 {
   "name": "@swarmdev/agent-worker",
   "version": "1.0.0",
+  "type": "module",
   "description": "SwarmDev Agent Worker - Isolated Containerized Workload",
   "main": "dist/index.js",
   "scripts": {
