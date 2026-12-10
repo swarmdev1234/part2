@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { JobBuilder } from '../../src/modules/provisioning/job-builder.js';
+import { config } from '../../src/config/env.js';
 import { sanitizeKubernetesName } from '../../src/utils/k8s-sanitize.js';
 import type { CreateAgentCommand } from '../../src/schemas/command.schema.js';
 
@@ -80,5 +81,45 @@ describe('JobBuilder and Kubernetes Sanitization', () => {
     expect(() => JobBuilder.buildJobOptions(oversizedCommand)).toThrow(
       /exceeds platform maximum/
     );
+  });
+
+  it('includes MODEL_API_KEY in secretData when configured', () => {
+    const prevModelKey = config.MODEL_API_KEY;
+    const prevGeminiKey = config.GEMINI_API_KEY;
+    try {
+      config.MODEL_API_KEY = 'test-model-api-key';
+      config.GEMINI_API_KEY = '';
+      const { secretData, secretName } = JobBuilder.buildJobOptions(sampleCommand);
+
+      expect(secretName).toBe('swarmdev-secret-exec-789-test');
+      expect(secretData?.MODEL_API_KEY).toBe('test-model-api-key');
+    } finally {
+      config.MODEL_API_KEY = prevModelKey;
+      config.GEMINI_API_KEY = prevGeminiKey;
+    }
+  });
+
+  it('falls back to configured provider and model when command sends configurable placeholders', () => {
+    const prevProvider = config.CODING_AGENT_PROVIDER;
+    const prevModel = config.CODING_AGENT_DEFAULT_MODEL;
+    try {
+      config.CODING_AGENT_PROVIDER = 'gemini';
+      config.CODING_AGENT_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+      const configurableCmd: CreateAgentCommand = {
+        ...sampleCommand,
+        agentConfig: {
+          provider: 'configurable',
+          model: 'configurable',
+        },
+      };
+
+      const { jobOptions } = JobBuilder.buildJobOptions(configurableCmd);
+      expect(jobOptions.env.CODING_AGENT_PROVIDER).toBe('gemini');
+      expect(jobOptions.env.CODING_AGENT_MODEL).toBe('gemini-3.5-flash-lite');
+    } finally {
+      config.CODING_AGENT_PROVIDER = prevProvider;
+      config.CODING_AGENT_DEFAULT_MODEL = prevModel;
+    }
   });
 });

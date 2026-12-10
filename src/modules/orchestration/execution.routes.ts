@@ -3,6 +3,7 @@ import { executionStore } from '../execution-manager/execution.store.js';
 import { cancellationService } from '../cancellation/cancellation.service.js';
 import { kubernetesService } from '../kubernetes/k8s.service.js';
 import { config } from '../../config/env.js';
+import { logger } from '../../utils/logger.js';
 
 interface ExecutionParams {
   executionId: string;
@@ -65,6 +66,10 @@ export const executionRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const body = request.body || {};
+      logger.info(
+        { executionId, reason: body.reason, requestedBy: body.requestedBy },
+        'Received HTTP cancel request for execution'
+      );
       const success = await cancellationService.cancelExecution({
         schemaVersion: 1,
         commandId: `cancel_${Date.now()}`,
@@ -105,10 +110,11 @@ export const executionRoutes: FastifyPluginAsync = async (fastify) => {
       const tailLines = request.query.tailLines ? parseInt(request.query.tailLines, 10) : 200;
 
       let logs = '';
-      if (execution.kubernetesPodName) {
+      let resolvedPodName = execution.kubernetesPodName;
+      if (resolvedPodName) {
         logs = await kubernetesService.getPodLogs(
           config.KUBERNETES_NAMESPACE,
-          execution.kubernetesPodName,
+          resolvedPodName,
           tailLines
         );
       } else if (execution.kubernetesJobName) {
@@ -117,17 +123,29 @@ export const executionRoutes: FastifyPluginAsync = async (fastify) => {
           execution.kubernetesJobName
         );
         if (pods.length > 0 && pods[0].metadata?.name) {
+          resolvedPodName = pods[0].metadata.name;
           logs = await kubernetesService.getPodLogs(
             config.KUBERNETES_NAMESPACE,
-            pods[0].metadata.name,
+            resolvedPodName,
             tailLines
           );
         }
       }
 
+      logger.info(
+        {
+          executionId,
+          podName: resolvedPodName || null,
+          jobName: execution.kubernetesJobName || null,
+          tailLines,
+          logBytes: logs.length,
+        },
+        'Served execution Pod logs via internal API'
+      );
+
       return reply.send({
         executionId,
-        podName: execution.kubernetesPodName,
+        podName: resolvedPodName,
         tailLines,
         logs,
       });

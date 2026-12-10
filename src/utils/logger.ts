@@ -1,7 +1,18 @@
+import { createRequire } from 'node:module';
 import pino from 'pino';
 import { config } from '../config/env.js';
 
 const isProduction = config.NODE_ENV === 'production';
+const require = createRequire(import.meta.url);
+
+function hasPinoPretty(): boolean {
+  try {
+    require.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const logger = pino({
   level: config.LOG_LEVEL,
@@ -28,16 +39,17 @@ export const logger = pino({
     ],
     censor: '[REDACTED]',
   },
-  transport: isProduction
-    ? undefined
-    : {
-        target: 'pino-pretty',
-        options: {
-          colorize: true,
-          translateTime: 'SYS:standard',
-          ignore: 'pid,hostname',
-        },
-      },
+  transport:
+    !isProduction && hasPinoPretty()
+      ? {
+          target: 'pino-pretty',
+          options: {
+            colorize: true,
+            translateTime: 'SYS:standard',
+            ignore: 'pid,hostname',
+          },
+        }
+      : undefined,
 });
 
 export interface LogContext {

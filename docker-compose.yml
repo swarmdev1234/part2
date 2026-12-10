@@ -1,25 +1,4 @@
-version: '3.8'
-
 services:
-  # ----------------------------------------------------------------------------
-  # Redis - Command Queue Backbone
-  # ----------------------------------------------------------------------------
-  redis:
-    image: redis:7-alpine
-    container_name: swarmdev-redis
-    ports:
-      - "6379:6379"
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-    networks:
-      - swarmdev-net
-
   # ----------------------------------------------------------------------------
   # SwarmDev Agent Orchestration Layer (AOL)
   # ----------------------------------------------------------------------------
@@ -37,15 +16,18 @@ services:
       - LOG_LEVEL=info
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_QUEUE_PREFIX=bull
       - KUBERNETES_CONFIG_MODE=mock
       - AGENT_EXECUTION_MODE=mock
       - MONITORING_SERVICE_URL=http://monitoring-mock:3003
-      - CORE_BACKEND_URL=http://core-mock:3001
-    depends_on:
-      redis:
-        condition: service_healthy
+      - CORE_BACKEND_URL=http://core-backend:3000
+      - CORE_SERVICE_AUTH_SECRET=swarmdev_aol_internal_token_secret
+      - CODING_AGENT_PROVIDER=${CODING_AGENT_PROVIDER:-mock}
+      - CODING_AGENT_DEFAULT_MODEL=${CODING_AGENT_DEFAULT_MODEL:-gemini-4-hydrogen}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - MODEL_API_KEY=${MODEL_API_KEY:-}
     networks:
-      - swarmdev-net
+      - swarmdev-network
 
   # ----------------------------------------------------------------------------
   # Mock Monitoring Service (Receives and logs agent events)
@@ -71,11 +53,9 @@ services:
         server.listen(3003, () => console.log('Mock Monitoring Ingestion listening on 3003'));
       "
     networks:
-      - swarmdev-net
-
-volumes:
-  redis-data:
+      - swarmdev-network
 
 networks:
-  swarmdev-net:
-    driver: bridge
+  swarmdev-network:
+    external: true
+    name: swarmdev-part1_swarmdev-network

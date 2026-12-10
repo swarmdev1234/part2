@@ -65,6 +65,7 @@ export class ExecutionStore {
       return record;
     }
 
+    const previousState = record.status;
     record.status = targetState;
 
     if (targetState === 'PROVISIONING' && !record.provisioningStartedAt) {
@@ -84,9 +85,15 @@ export class ExecutionStore {
       {
         executionId,
         agentId: record.agentId,
+        projectId: record.projectId,
+        issueNumber: record.command.task.issueNumber,
+        previousState,
         status: targetState,
+        podName: record.kubernetesPodName,
+        jobName: record.kubernetesJobName,
+        failureCode: record.failureCode,
       },
-      `Execution state updated to ${targetState}`
+      `Execution ${executionId} transitioned: ${previousState} -> ${targetState}`
     );
 
     return record;

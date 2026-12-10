@@ -57,6 +57,8 @@ const envSchema = z.object({
   CODING_AGENT_DEFAULT_MODEL: z.string().default('gpt-4o'),
   CODING_AGENT_TIMEOUT: z.coerce.number().default(1200),
   MODEL_API_KEY_SECRET_NAME: z.string().default('swarmdev-model-credentials'),
+  MODEL_API_KEY: z.string().optional().default(''),
+  GEMINI_API_KEY: z.string().optional().default(''),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

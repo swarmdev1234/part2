@@ -52,6 +52,7 @@ export class EnvironmentManager {
               timeoutMs,
             });
           }
+          logger.info({ projectType }, 'Node.js dependency installation finished');
           break;
         }
 

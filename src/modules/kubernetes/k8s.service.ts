@@ -189,7 +189,18 @@ export class KubernetesService implements IKubernetesService {
         namespace: options.namespace,
         body: jobSpec,
       });
-      logger.info({ namespace: options.namespace, jobName: options.jobName }, 'Kubernetes Job submitted');
+      logger.info(
+        {
+          namespace: options.namespace,
+          jobName: options.jobName,
+          executionId: options.executionId,
+          image: options.image,
+          serviceAccountName: options.serviceAccountName,
+          secretName: options.secretName || null,
+          timeoutSeconds: options.timeoutSeconds,
+        },
+        `Kubernetes Job ${options.jobName} submitted to namespace ${options.namespace}`
+      );
       return created;
     } catch (error) {
       logger.error({ error, namespace: options.namespace, jobName: options.jobName }, 'Failed to create Kubernetes Job');
@@ -282,9 +293,17 @@ export class KubernetesService implements IKubernetesService {
         container: 'agent-worker',
         tailLines,
       });
-      return typeof logs === 'string' ? logs : JSON.stringify(logs);
+      const text = typeof logs === 'string' ? logs : JSON.stringify(logs);
+      logger.debug(
+        { namespace, podName, tailLines, logBytes: text.length },
+        'Fetched Pod logs from Kubernetes'
+      );
+      return text;
     } catch (error) {
-      logger.debug({ error: (error as Error).message, podName }, 'Could not read pod logs');
+      logger.warn(
+        { error: (error as Error).message, namespace, podName },
+        'Could not read Pod logs from Kubernetes'
+      );
       return '';
     }
   }

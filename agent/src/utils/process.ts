@@ -77,10 +77,25 @@ export async function runCommand(
         return;
       }
 
+      const sanitizedStdout = sanitizeStr(stdout);
+      const sanitizedStderr = sanitizeStr(stderr);
+      const exitCode = code ?? -1;
+
+      logger.debug(
+        {
+          cmd: sanitizeStr(`${command} ${args.join(' ')}`),
+          exitCode,
+          durationMs,
+          stdoutBytes: sanitizedStdout.length,
+          stderrBytes: sanitizedStderr.length,
+        },
+        `Command ${command} exited with code ${exitCode} in ${durationMs}ms`
+      );
+
       resolve({
-        stdout: sanitizeStr(stdout),
-        stderr: sanitizeStr(stderr),
-        exitCode: code ?? -1,
+        stdout: sanitizedStdout,
+        stderr: sanitizedStderr,
+        exitCode,
         durationMs,
       });
     });

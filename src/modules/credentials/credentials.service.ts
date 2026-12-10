@@ -53,9 +53,12 @@ export class CredentialsService {
     }
 
     try {
+      const startedAt = Date.now();
+      const endpoint = `${this.coreBackendUrl}/internal/v1/github/installation-token`;
+      log.info({ endpoint }, 'Requesting scoped GitHub installation token from Core Backend');
+
       const response = await withRetry(
         async () => {
-          const endpoint = `${this.coreBackendUrl}/internal/v1/github/installation-token`;
           const res = await fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -78,7 +81,10 @@ export class CredentialsService {
         () => true
       );
 
-      log.info('Successfully acquired GitHub installation token');
+      log.info(
+        { expiresAt: response.expiresAt, durationMs: Date.now() - startedAt },
+        'Successfully acquired GitHub installation token'
+      );
       return response;
     } catch (error) {
       // In mock mode or dev fallback, provide mock token if Core Backend is not reachable

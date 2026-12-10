@@ -40,6 +40,11 @@ export class AdmissionController {
       };
     }
 
+    logger.debug(
+      { executionId, activeCount, maxConcurrency: this.maxConcurrency },
+      'Admission controller: execution admitted'
+    );
+
     return {
       admitted: true,
       activeCount,

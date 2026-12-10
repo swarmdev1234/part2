@@ -6,6 +6,7 @@ import { HeartbeatService } from '../monitoring/heartbeat.service.js';
 import { GitService } from '../git/git.service.js';
 import { EnvironmentManager } from '../environment/environment.manager.js';
 import { AgentFactory } from '../coding-agent/agent.factory.js';
+import { IssueService } from '../github/issue.service.js';
 import { PullRequestService, PullRequestOutcome } from '../github/pr.service.js';
 import { logger } from '../utils/logger.js';
 
@@ -35,11 +36,23 @@ export class ExecutionRunner {
 
   public async run(): Promise<void> {
     const startTime = new Date().toISOString();
-    logger.info(
+    const runStartMs = Date.now();
+    const log = logger.child({
+      agentId: this.config.AGENT_ID,
+      executionId: this.config.EXECUTION_ID,
+      correlationId: this.config.CORRELATION_ID,
+      repo: this.config.REPO_FULL_NAME,
+      issueNumber: this.config.TASK_ISSUE_NUMBER || undefined,
+    });
+
+    log.info(
       {
-        agentId: this.config.AGENT_ID,
-        executionId: this.config.EXECUTION_ID,
-        repo: this.config.REPO_FULL_NAME,
+        executionMode: this.config.AGENT_EXECUTION_MODE,
+        provider: this.config.CODING_AGENT_PROVIDER,
+        model: this.config.CODING_AGENT_MODEL,
+        baseBranch: this.config.BASE_BRANCH,
+        targetBranch: this.config.TARGET_BRANCH,
+        workspaceDir: this.config.AGENT_WORKSPACE_PATH,
       },
       'Agent Worker starting execution workflow'
     );
@@ -52,7 +65,7 @@ export class ExecutionRunner {
       await this.monitoring.sendEvent('CONTAINER_STARTED', 'Agent Worker container initialized');
 
       // 3. Clone Repository
-      await this.monitoring.sendMessage('Cloning repository from GitHub');
+      await this.monitoring.sendMessage(`Cloning repository ${this.config.REPO_FULL_NAME}`);
       await this.git.cloneRepository();
       await this.monitoring.sendEvent('REPOSITORY_CLONED', `Cloned repository ${this.config.REPO_FULL_NAME}`);
 
@@ -87,18 +100,61 @@ export class ExecutionRunner {
       );
 
       // 7. Execute Coding Task
-      const issueNum = this.config.TASK_ISSUE_NUMBER
+      const parsedIssueNum = this.config.TASK_ISSUE_NUMBER
         ? parseInt(this.config.TASK_ISSUE_NUMBER, 10)
         : undefined;
+      const issueNum =
+        parsedIssueNum !== undefined && !isNaN(parsedIssueNum) ? parsedIssueNum : undefined;
+
+      let taskTitle = this.config.TASK_TITLE || '';
+      let taskDescription = this.config.TASK_DESCRIPTION;
+
+      if (
+        this.config.AGENT_EXECUTION_MODE === 'real' &&
+        this.config.TASK_TYPE === 'GITHUB_ISSUE' &&
+        issueNum &&
+        this.config.GITHUB_INSTALLATION_TOKEN
+      ) {
+        await this.monitoring.sendMessage(`Fetching GitHub Issue #${issueNum} details`);
+        const issueContext = await IssueService.fetchIssueContext(
+          this.config.GITHUB_INSTALLATION_TOKEN,
+          this.config.REPO_OWNER,
+          this.config.REPO_NAME,
+          issueNum
+        );
+        if (issueContext) {
+          taskTitle = issueContext.title || taskTitle;
+          const sections = [
+            `GitHub Issue #${issueNum}: ${issueContext.title}`,
+            issueContext.labels.length > 0 ? `Labels: ${issueContext.labels.join(', ')}` : '',
+            issueContext.body ? `Issue Description:\n${issueContext.body}` : 'Issue Description: (empty)',
+            issueContext.comments.length > 0
+              ? `Issue Comments:\n${issueContext.comments.join('\n---\n')}`
+              : '',
+            this.config.TASK_DESCRIPTION ? `Command Note: ${this.config.TASK_DESCRIPTION}` : '',
+          ].filter(Boolean);
+          taskDescription = sections.join('\n\n');
+        }
+      }
+
+      log.info(
+        {
+          taskType: this.config.TASK_TYPE,
+          issueNumber: issueNum,
+          taskTitle,
+          taskDescriptionPreview: taskDescription.slice(0, 200),
+        },
+        'Handing off task to coding agent'
+      );
 
       const agentResult = await agent.execute({
         agentId: this.config.AGENT_ID,
         executionId: this.config.EXECUTION_ID,
         workspaceDir: this.config.AGENT_WORKSPACE_PATH,
         taskType: this.config.TASK_TYPE,
-        issueNumber: isNaN(issueNum!) ? undefined : issueNum,
-        taskTitle: this.config.TASK_TITLE,
-        taskDescription: this.config.TASK_DESCRIPTION,
+        issueNumber: issueNum,
+        taskTitle,
+        taskDescription,
         baseBranch: this.config.BASE_BRANCH,
         targetBranch: this.config.TARGET_BRANCH,
         onProgress: async (msg) => {
@@ -106,13 +162,25 @@ export class ExecutionRunner {
         },
       });
 
+      log.info(
+        {
+          status: agentResult.status,
+          modifiedFiles: agentResult.modifiedFiles,
+          testsExecuted: agentResult.testsExecuted,
+          testsPassed: agentResult.testsPassed,
+          testsSummary: agentResult.testsSummary,
+          summary: agentResult.summary,
+        },
+        `Coding agent finished with status ${agentResult.status}`
+      );
+
       if (agentResult.status !== 'COMPLETED') {
         throw new Error(`Coding agent ended with status ${agentResult.status}: ${agentResult.summary}`);
       }
 
       // 8. Commit Changes
       await this.monitoring.sendMessage('Committing code modifications');
-      const commitMessage = `feat: ${this.config.TASK_TITLE || this.config.TASK_DESCRIPTION.slice(0, 50)}\n\nResolves: ${this.config.TASK_DESCRIPTION}`;
+      const commitMessage = `feat: ${taskTitle || taskDescription.slice(0, 50)}\n\nResolves: ${taskDescription}`;
       const commitSha = await this.git.commitChanges(commitMessage);
       await this.monitoring.sendEvent('CODE_CHANGES_COMMITTED', `Committed changes with SHA ${commitSha}`, {
         commitSha,
@@ -131,9 +199,9 @@ export class ExecutionRunner {
         repo: this.config.REPO_NAME,
         baseBranch: this.config.BASE_BRANCH,
         targetBranch: this.config.TARGET_BRANCH,
-        taskTitle: this.config.TASK_TITLE,
-        taskDescription: this.config.TASK_DESCRIPTION,
-        issueNumber: isNaN(issueNum!) ? undefined : issueNum,
+        taskTitle,
+        taskDescription,
+        issueNumber: issueNum,
         commitSha,
         testsSummary: agentResult.testsSummary,
         agentSummary: agentResult.summary,
@@ -174,10 +242,8 @@ export class ExecutionRunner {
       };
 
       // Write result to file for AOL collection
-      await fs.writeFile(
-        path.join(this.config.AGENT_WORKSPACE_PATH, 'execution-result.json'),
-        JSON.stringify(finalResult, null, 2)
-      );
+      const resultFilePath = path.join(this.config.AGENT_WORKSPACE_PATH, 'execution-result.json');
+      await fs.writeFile(resultFilePath, JSON.stringify(finalResult, null, 2));
 
       await this.monitoring.sendEvent(
         'AGENT_COMPLETED',
@@ -185,12 +251,22 @@ export class ExecutionRunner {
         finalResult
       );
 
-      logger.info(
-        { prUrl: pr.url, commitSha },
+      log.info(
+        {
+          prNumber: pr.number,
+          prUrl: pr.url,
+          commitSha,
+          modifiedFiles: agentResult.modifiedFiles,
+          resultFilePath,
+          durationMs: Date.now() - runStartMs,
+        },
         'Agent Worker execution workflow finished successfully'
       );
     } catch (error) {
-      logger.error({ error }, 'Agent Worker encountered fatal execution failure');
+      log.error(
+        { error: (error as Error).message, durationMs: Date.now() - runStartMs },
+        'Agent Worker encountered fatal execution failure'
+      );
 
       await this.monitoring.sendEvent(
         'AGENT_FAILED',

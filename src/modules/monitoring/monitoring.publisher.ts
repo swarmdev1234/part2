@@ -68,10 +68,12 @@ export class MonitoringPublisher {
               if (!altRes.ok) {
                 throw new Error(`Monitoring service returned status ${altRes.status}`);
               }
+              log.debug({ endpoint: altEndpoint, status: altRes.status }, 'Delivered monitoring event');
               return true;
             }
             throw new Error(`Monitoring service returned status ${res.status}`);
           }
+          log.debug({ endpoint, status: res.status }, 'Delivered monitoring event');
           return true;
         },
         { maxRetries: 2, initialDelayMs: 250, backoffFactor: 2 },
@@ -87,7 +89,10 @@ export class MonitoringPublisher {
         );
         return false;
       }
-      log.error({ error }, 'Failed to deliver event to Monitoring Service');
+      log.error(
+        { error: (error as Error).message, monitoringUrl: this.monitoringUrl },
+        'Failed to deliver event to Monitoring Service'
+      );
       return false;
     }
   }

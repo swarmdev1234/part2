@@ -31,8 +31,10 @@ export class CommandConsumer {
     logger.info(
       {
         queue: this.queueName,
+        prefix: config.REDIS_QUEUE_PREFIX,
         host: config.REDIS_HOST,
         port: config.REDIS_PORT,
+        concurrency: config.MAX_CONCURRENT_AGENTS,
       },
       'Starting BullMQ command consumer'
     );
@@ -51,19 +53,44 @@ export class CommandConsumer {
       );
 
       this.worker.on('completed', (job: Job) => {
-        logger.info({ jobId: job.id, name: job.name }, 'BullMQ command job completed');
+        logger.info(
+          { jobId: job.id, name: job.name, queue: this.queueName },
+          'BullMQ command job completed'
+        );
       });
 
       this.worker.on('failed', (job: Job | undefined, err: Error) => {
-        logger.error({ jobId: job?.id, error: err.message }, 'BullMQ command job failed');
+        logger.error(
+          { jobId: job?.id, name: job?.name, queue: this.queueName, error: err.message },
+          'BullMQ command job failed'
+        );
       });
 
       this.worker.on('error', (err: Error) => {
-        logger.warn({ error: err.message }, 'BullMQ worker connection error');
+        const detailedError =
+          err.message ||
+          ((err as Error & { errors?: Error[] }).errors
+            ?.map((e) => e.message)
+            .filter(Boolean)
+            .join('; ') ??
+            err.name);
+        logger.warn(
+          {
+            error: detailedError || 'Unknown Redis connection error',
+            host: config.REDIS_HOST,
+            port: config.REDIS_PORT,
+            queue: this.queueName,
+            prefix: config.REDIS_QUEUE_PREFIX,
+          },
+          `BullMQ worker connection error against ${config.REDIS_HOST}:${config.REDIS_PORT}`
+        );
       });
 
       this.isRunning = true;
-      logger.info('BullMQ command consumer worker started successfully');
+      logger.info(
+        { queue: this.queueName, prefix: config.REDIS_QUEUE_PREFIX },
+        'BullMQ command consumer worker started successfully'
+      );
     } catch (error) {
       logger.warn(
         { error: (error as Error).message },
@@ -76,8 +103,8 @@ export class CommandConsumer {
    * Process an incoming BullMQ Job or direct command payload
    */
   public async processJob(job: Job | { data: unknown; id?: string }): Promise<unknown> {
-    const log = logger.child({ bullmqJobId: job.id });
-    log.info('Processing command from queue');
+    const log = logger.child({ bullmqJobId: job.id, queue: this.queueName });
+    log.info('Received command payload from BullMQ queue');
 
     // 1. Validate incoming command against versioned Zod schema
     const parsed = AgentCommandSchema.safeParse(job.data);
@@ -88,17 +115,38 @@ export class CommandConsumer {
     }
 
     const command: AgentCommand = parsed.data;
+    const cmdLog = log.child({
+      commandType: command.commandType,
+      commandId: command.commandId,
+      executionId: command.executionId,
+      agentId: command.agentId,
+      correlationId: command.correlationId,
+    });
 
     // 2. Route by commandType
     switch (command.commandType) {
       case 'CREATE_AGENT':
+        cmdLog.info(
+          {
+            projectId: command.projectId,
+            repository: command.repository.fullName,
+            taskType: command.task.type,
+            issueNumber: command.task.issueNumber,
+            targetBranch: command.git.targetBranch,
+          },
+          `Dispatching CREATE_AGENT for ${command.repository.fullName}${command.task.issueNumber ? ` issue #${command.task.issueNumber}` : ''}`
+        );
         return await orchestrationService.handleCreateAgent(command);
 
       case 'CANCEL_AGENT':
+        cmdLog.info({ reason: command.reason }, 'Dispatching CANCEL_AGENT command');
         return await cancellationService.cancelExecution(command);
 
       default:
-        log.error({ commandType: (command as { commandType: string }).commandType }, 'Unsupported command type');
+        cmdLog.error(
+          { commandType: (command as { commandType: string }).commandType },
+          'Unsupported command type'
+        );
         throw new Error(`Unsupported command type: ${(command as { commandType: string }).commandType}`);
     }
   }

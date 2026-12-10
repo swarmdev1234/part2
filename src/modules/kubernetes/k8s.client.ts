@@ -30,7 +30,12 @@ export class KubernetesClientFactory {
 
       this.batchV1Api = this.kc.makeApiClient(k8s.BatchV1Api);
       this.coreV1Api = this.kc.makeApiClient(k8s.CoreV1Api);
-      logger.info('Kubernetes API clients initialized successfully');
+      const currentContext = this.kc.getCurrentContext();
+      const clusterServer = this.kc.getCurrentCluster()?.server;
+      logger.info(
+        { mode: this.mode, currentContext, clusterServer },
+        'Kubernetes API clients initialized successfully'
+      );
     } catch (error) {
       logger.warn(
         { error: (error as Error).message },

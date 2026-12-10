@@ -20,9 +20,22 @@ export class OrchestrationService {
       agentId: command.agentId,
       commandId: command.commandId,
       correlationId: command.correlationId,
+      projectId: command.projectId,
+      repository: command.repository.fullName,
+      taskType: command.task.type,
+      issueNumber: command.task.issueNumber,
     });
 
-    log.info('Orchestrator received CREATE_AGENT command');
+    log.info(
+      {
+        installationId: command.repository.installationId,
+        baseBranch: command.git.baseBranch,
+        targetBranch: command.git.targetBranch,
+        requestedProvider: command.agentConfig?.provider,
+        requestedModel: command.agentConfig?.model,
+      },
+      `Orchestrator received CREATE_AGENT for ${command.repository.fullName}${command.task.issueNumber ? ` #${command.task.issueNumber}` : ''}`
+    );
 
     // 1. Idempotency Check
     const existing = executionStore.getExecution(command.executionId);
@@ -37,6 +50,11 @@ export class OrchestrationService {
       log.warn({ reason: admission.reason }, 'Execution rejected by admission controller (concurrency limit)');
       throw new AppError('RESOURCE_LIMIT_EXCEEDED', admission.reason || 'Concurrency limit reached', 429);
     }
+
+    log.info(
+      { activeCount: admission.activeCount, maxConcurrency: admission.maxConcurrency },
+      'Admission check passed; registering execution'
+    );
 
     // 3. Register execution in store
     const record = executionStore.registerExecution(command);
@@ -141,8 +159,27 @@ export class OrchestrationService {
         installationToken
       );
 
+      log.info(
+        {
+          jobName: jobOptions.jobName,
+          namespace: jobOptions.namespace,
+          image: jobOptions.image,
+          provider: jobOptions.env.CODING_AGENT_PROVIDER,
+          model: jobOptions.env.CODING_AGENT_MODEL,
+          executionMode: jobOptions.env.AGENT_EXECUTION_MODE,
+          secretName: secretName || null,
+          secretKeys: secretData ? Object.keys(secretData) : [],
+          timeoutSeconds: jobOptions.timeoutSeconds,
+        },
+        `Built Kubernetes Job specification ${jobOptions.jobName}`
+      );
+
       // Step C: Create Kubernetes Secret if token present
       if (secretData && secretName) {
+        log.info(
+          { namespace: config.KUBERNETES_NAMESPACE, secretName, secretKeys: Object.keys(secretData) },
+          'Creating ephemeral Kubernetes Secret for agent worker'
+        );
         await kubernetesService.createSecret(config.KUBERNETES_NAMESPACE, secretName, secretData);
         executionStore.updateStatus(record.executionId, 'PROVISIONING', {
           secretName,
@@ -150,6 +187,10 @@ export class OrchestrationService {
       }
 
       // Step D: Create Kubernetes Job
+      log.info(
+        { namespace: jobOptions.namespace, jobName: jobOptions.jobName },
+        'Submitting Kubernetes Job to cluster'
+      );
       await kubernetesService.createJob(jobOptions);
       executionStore.updateStatus(record.executionId, 'STARTING', {
         kubernetesJobName: jobOptions.jobName,
@@ -166,6 +207,10 @@ export class OrchestrationService {
       );
 
       // Step E: Begin workload lifecycle monitor loop
+      log.info(
+        { jobName: jobOptions.jobName, timeoutSeconds: jobOptions.timeoutSeconds },
+        'Starting Kubernetes workload monitor loop'
+      );
       this.monitorWorkload(record.executionId, jobOptions.jobName, jobOptions.timeoutSeconds);
     } catch (error) {
       log.error({ error }, 'Provisioning failed');
@@ -199,6 +244,8 @@ export class OrchestrationService {
     const pollIntervalMs = 2000;
 
     let hasStartedRunning = false;
+    let lastObservedPhase: string | undefined;
+    let discoveredPodName: string | undefined;
 
     const interval = setInterval(async () => {
       const exec = executionStore.getExecution(executionId);
@@ -211,7 +258,7 @@ export class OrchestrationService {
       const elapsed = Date.now() - startTime;
       if (elapsed > timeoutMs) {
         clearInterval(interval);
-        log.warn(`Execution timed out after ${timeoutSeconds}s`);
+        log.warn({ elapsedMs: elapsed, timeoutSeconds }, `Execution timed out after ${timeoutSeconds}s`);
         await this.handleTimeout(executionId, jobName);
         return;
       }
@@ -220,6 +267,7 @@ export class OrchestrationService {
         // Find pod for job
         const pods = await kubernetesService.listPodsForJob(config.KUBERNETES_NAMESPACE, jobName);
         if (pods.length === 0) {
+          log.debug({ elapsedMs: elapsed }, 'Waiting for Kubernetes to schedule Pod for Job');
           return;
         }
 
@@ -227,8 +275,30 @@ export class OrchestrationService {
         const podName = pod.metadata?.name;
         if (!podName) return;
 
+        if (discoveredPodName !== podName) {
+          discoveredPodName = podName;
+          log.info({ podName }, `Discovered Pod ${podName} for Job ${jobName}`);
+        }
+
         const podStatus = await kubernetesService.getPodStatus(config.KUBERNETES_NAMESPACE, podName);
         if (!podStatus) return;
+
+        if (podStatus.phase !== lastObservedPhase) {
+          log.info(
+            {
+              podName,
+              previousPhase: lastObservedPhase || 'None',
+              phase: podStatus.phase,
+              ready: podStatus.ready,
+              restartCount: podStatus.restartCount,
+              reason: podStatus.reason,
+              message: podStatus.message,
+              exitCode: podStatus.exitCode,
+            },
+            `Pod ${podName} phase changed: ${lastObservedPhase || 'None'} -> ${podStatus.phase}`
+          );
+          lastObservedPhase = podStatus.phase;
+        }
 
         // Transition from STARTING to RUNNING
         if (podStatus.phase === 'Running' && !hasStartedRunning) {
@@ -250,11 +320,11 @@ export class OrchestrationService {
         // Check if Pod completed (Succeeded or Failed)
         if (podStatus.phase === 'Succeeded') {
           clearInterval(interval);
-          log.info('Agent Job completed successfully');
+          log.info({ podName, elapsedMs: elapsed }, 'Agent Job completed successfully');
           await this.handleSuccess(executionId, jobName, podName);
         } else if (podStatus.phase === 'Failed') {
           clearInterval(interval);
-          log.warn({ podStatus }, 'Agent Job failed');
+          log.warn({ podName, podStatus, elapsedMs: elapsed }, 'Agent Job failed');
           await this.handleFailure(
             executionId,
             jobName,
@@ -264,7 +334,7 @@ export class OrchestrationService {
           );
         }
       } catch (err) {
-        log.warn({ err }, 'Error during workload monitoring poll');
+        log.warn({ err: (err as Error).message }, 'Error during workload monitoring poll');
       }
     }, pollIntervalMs);
   }

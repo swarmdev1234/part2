@@ -4,6 +4,16 @@ import type { JobProvisionOptions } from '../../interfaces/kubernetes.interface.
 import { getJobNameForExecution, getSecretNameForExecution } from '../../utils/k8s-sanitize.js';
 import { AppError } from '../../utils/errors.js';
 
+const PLACEHOLDER_VALUES = new Set(['', 'configurable', 'default']);
+
+function resolveConfiguredValue(requested: string | undefined, fallback: string): string {
+  const trimmed = requested?.trim();
+  if (!trimmed || PLACEHOLDER_VALUES.has(trimmed.toLowerCase())) {
+    return fallback;
+  }
+  return trimmed;
+}
+
 export class JobBuilder {
   /**
    * Validate requested resources against platform limits
@@ -59,9 +69,16 @@ export class JobBuilder {
       TASK_DESCRIPTION: command.task.description,
 
       // Agent configuration
-      CODING_AGENT_PROVIDER: command.agentConfig?.provider || config.CODING_AGENT_PROVIDER,
-      CODING_AGENT_MODEL: command.agentConfig?.model || config.CODING_AGENT_DEFAULT_MODEL,
+      CODING_AGENT_PROVIDER: resolveConfiguredValue(
+        command.agentConfig?.provider,
+        config.CODING_AGENT_PROVIDER
+      ),
+      CODING_AGENT_MODEL: resolveConfiguredValue(
+        command.agentConfig?.model,
+        config.CODING_AGENT_DEFAULT_MODEL
+      ),
       CODING_AGENT_TIMEOUT: String(command.execution?.timeoutSeconds || config.DEFAULT_EXECUTION_TIMEOUT),
+      ...(config.CODING_AGENT_COMMAND ? { CODING_AGENT_COMMAND: config.CODING_AGENT_COMMAND } : {}),
       AGENT_WORKSPACE_PATH: config.AGENT_WORKSPACE_PATH,
       AGENT_EXECUTION_MODE: config.AGENT_EXECUTION_MODE,
 
@@ -70,13 +87,16 @@ export class JobBuilder {
       MONITORING_SERVICE_AUTH_SECRET: config.MONITORING_SERVICE_AUTH_SECRET,
     };
 
-    // Prepare secret data
-    let secretData: Record<string, string> | undefined;
+    // Prepare secret data (installation token and/or model API key)
+    const secretEntries: Record<string, string> = {};
     if (installationToken) {
-      secretData = {
-        GITHUB_INSTALLATION_TOKEN: installationToken,
-      };
+      secretEntries.GITHUB_INSTALLATION_TOKEN = installationToken;
     }
+    const modelApiKey = config.MODEL_API_KEY || config.GEMINI_API_KEY;
+    if (modelApiKey) {
+      secretEntries.MODEL_API_KEY = modelApiKey;
+    }
+    const secretData = Object.keys(secretEntries).length > 0 ? secretEntries : undefined;
 
     const jobOptions: JobProvisionOptions = {
       jobName,

@@ -35,6 +35,7 @@ export const WorkerEnvSchema = z.object({
   // Credentials
   GITHUB_INSTALLATION_TOKEN: z.string().optional().default(''),
   MODEL_API_KEY: z.string().optional().default(''),
+  GEMINI_API_KEY: z.string().optional().default(''),
 
   // Coding Agent Configuration
   CODING_AGENT_PROVIDER: z.string().default('mock'),
@@ -54,7 +55,11 @@ export type WorkerEnv = z.infer<typeof WorkerEnvSchema>;
 
 export function loadWorkerConfig(): WorkerEnv {
   try {
-    return WorkerEnvSchema.parse(process.env);
+    const parsed = WorkerEnvSchema.parse(process.env);
+    if (!parsed.MODEL_API_KEY && parsed.GEMINI_API_KEY) {
+      parsed.MODEL_API_KEY = parsed.GEMINI_API_KEY;
+    }
+    return parsed;
   } catch (error) {
     if (error instanceof z.ZodError) {
       const formatted = error.errors.map((e) => `  - ${e.path.join('.')}: ${e.message}`).join('\n');

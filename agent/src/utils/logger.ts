@@ -17,6 +17,8 @@ export const logger = pino({
       'githubToken',
       'GITHUB_INSTALLATION_TOKEN',
       'MODEL_API_KEY',
+      'GEMINI_API_KEY',
+      'API_KEY',
       'headers.authorization',
       'headers.Authorization',
     ],

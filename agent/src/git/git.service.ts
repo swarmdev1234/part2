@@ -81,7 +81,9 @@ export class GitService {
     }
 
     const shaResult = await runCommand('git', ['rev-parse', 'HEAD'], { cwd: this.opts.workspaceDir });
-    return shaResult.stdout.trim();
+    const commitSha = shaResult.stdout.trim();
+    logger.info({ commitSha, branch: this.opts.targetBranch }, 'Git changes committed');
+    return commitSha;
   }
 
   /**
@@ -93,7 +95,7 @@ export class GitService {
       return;
     }
 
-    logger.info({ branch: this.opts.targetBranch }, 'Pushing branch to remote');
+    logger.info({ branch: this.opts.targetBranch, repo: this.opts.repoFullName }, 'Pushing branch to remote');
     const maskTokens = this.opts.token ? [this.opts.token] : [];
 
     await runCommand('git', ['push', '-u', 'origin', this.opts.targetBranch], {
@@ -101,6 +103,7 @@ export class GitService {
       maskTokens,
       timeoutMs: 60000,
     });
+    logger.info({ branch: this.opts.targetBranch }, 'Successfully pushed branch to remote');
   }
 
   /**

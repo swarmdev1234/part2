@@ -59,6 +59,11 @@ export class CliCodingAgent implements CodingAgent {
         timeoutMs: this.config.timeoutSeconds * 1000,
       });
 
+      logger.info(
+        { binary, exitCode: res.exitCode, durationMs: res.durationMs },
+        `CLI coding agent process exited with code ${res.exitCode}`
+      );
+
       if (this.cancelled) {
         return {
           status: 'CANCELLED',
